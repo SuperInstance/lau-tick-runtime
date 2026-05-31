@@ -2,6 +2,8 @@
 name = "lau-tick-runtime"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/SuperInstance/lau-tick-runtime"
 description = "The runtime tick engine — heartbeat of the construct"
 
 [dependencies]
