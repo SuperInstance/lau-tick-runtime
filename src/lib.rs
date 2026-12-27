@@ -176,10 +176,14 @@ impl TickRuntime {
         self
     }
 
-    pub fn register(&mut self, handler: Box<dyn TickHandler>) {
-        if self.handlers.len() < self.config.max_handlers {
+    /// Add a handler. Returns false, and drops the handler, if `max_handlers`
+    /// are already registered.
+    pub fn register(&mut self, handler: Box<dyn TickHandler>) -> bool {
+        let room = self.handlers.len() < self.config.max_handlers;
+        if room {
             self.handlers.push(handler);
         }
+        room
     }
 
     pub fn unregister(&mut self, name: &str) {
@@ -247,7 +251,11 @@ impl TickRuntime {
         self.context.tick_number = self.tick_counter;
         self.context.timestamp = timestamp;
         self.context.delta_ms = delta_ms;
-        self.context.energy_remaining = self.config.conservation_budget_per_tick;
+        let budget = self.config.conservation_budget_per_tick;
+        self.context.rooms_active = self.context.deadband_statuses.len();
+        // A negative or NaN budget allows nothing.
+        let valid_budget = budget >= 0.0;
+        self.context.energy_remaining = if valid_budget { budget } else { 0.0 };
 
         // Sort by priority (descending — Critical first)
         let mut indices: Vec<usize> = (0..self.handlers.len()).collect();
@@ -261,6 +269,9 @@ impl TickRuntime {
         let mut total_energy = 0.0f64;
         let mut total_duration = 0u64;
         let mut handlers_run = 0usize;
+        if !valid_budget {
+            all_actions.push(escalate(format!("Invalid energy budget: {budget}")));
+        }
 
         for idx in indices {
             if self.context.energy_remaining <= 0.0 {
@@ -270,12 +281,30 @@ impl TickRuntime {
             let result = self.handlers[idx].handle(&self.context);
             let elapsed = Self::now_us().saturating_sub(start);
 
-            total_energy += result.energy_used;
-            self.context.energy_remaining =
-                (self.context.energy_remaining - result.energy_used).max(0.0);
+            // A cost that is negative or not finite is not counted, and
+            // nothing more runs this tick: what is left cannot be known.
+            let cost = result.energy_used;
+            if cost >= 0.0 && cost.is_finite() {
+                total_energy += cost;
+                self.context.energy_remaining = (self.context.energy_remaining - cost).max(0.0);
+            } else {
+                all_actions.push(escalate(format!(
+                    "Invalid energy cost from {}: {cost}",
+                    self.handlers[idx].name()
+                )));
+                self.context.energy_remaining = 0.0;
+            }
             total_duration += elapsed;
             handlers_run += 1;
             all_actions.extend(result.action_taken);
+        }
+
+        // A handler's cost is known only after it has run, so it can overshoot.
+        // The margin allows for rounding when costs add up to the budget.
+        if valid_budget && total_energy > budget + budget * 1e-9 {
+            all_actions.push(escalate(format!(
+                "Energy budget exceeded: used {total_energy} of {budget}"
+            )));
         }
 
         let record = TickRecord {
@@ -287,19 +316,21 @@ impl TickRuntime {
             actions: all_actions,
         };
 
-        if self.history.len() >= self.max_history {
-            self.history.remove(0);
+        if self.max_history > 0 {
+            let excess = (self.history.len() + 1).saturating_sub(self.max_history);
+            self.history.drain(..excess);
+            self.history.push(record.clone());
         }
-        self.history.push(record.clone());
         record
     }
 
-    pub fn run_n(&mut self, n: u64) -> Vec<TickRecord> {
-        let mut records = Vec::with_capacity(n as usize);
-        for _ in 0..n {
-            records.push(self.tick());
-        }
-        records
+    /// Most ticks one [`Self::run_n`] call will run.
+    pub const MAX_RUN: u64 = 100_000;
+
+    /// Run `n` ticks and return their records. `None`, running nothing, if `n`
+    /// is above [`Self::MAX_RUN`].
+    pub fn run_n(&mut self, n: u64) -> Option<Vec<TickRecord>> {
+        (n <= Self::MAX_RUN).then(|| (0..n).map(|_| self.tick()).collect())
     }
 
     pub fn stats(&self) -> TickStats {
@@ -321,6 +352,10 @@ impl TickRuntime {
             avg_handlers_per_tick: total_handlers / total as f64,
         }
     }
+}
+
+fn escalate(reason: String) -> TickAction {
+    TickAction::Escalate { reason }
 }
 
 // ── Built-in handlers ───────────────────────────────────────────────────
@@ -369,7 +404,9 @@ impl TickHandler for DeadbandMonitorHandler {
     fn handle(&mut self, ctx: &TickContext) -> TickResult {
         let mut actions = Vec::new();
         let mut logs = Vec::new();
-        for (room, status) in &ctx.deadband_statuses {
+        let mut rooms: Vec<_> = ctx.deadband_statuses.iter().collect();
+        rooms.sort_by(|a, b| a.0.cmp(b.0));
+        for (room, status) in rooms {
             match status {
                 DeadbandStatus::Red { reason } => {
                     actions.push(TickAction::Escalate {
@@ -396,6 +433,10 @@ impl TickHandler for DeadbandMonitorHandler {
         }
     }
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]
@@ -432,7 +473,7 @@ impl TickHandler for ProvenanceRecorderHandler {
             action_taken: vec![TickAction::RecordProvenance {
                 agent_id: "tick-runtime".into(),
                 decision: format!(
-                    "tick {} completed with {} rooms",
+                    "tick {} started with {} rooms",
                     ctx.tick_number, ctx.rooms_active
                 ),
             }],

@@ -473,7 +473,7 @@ fn test_run_n() {
         HandlerPriority::Normal,
         1.0,
     )));
-    let records = rt.run_n(5);
+    let records = rt.run_n(5).unwrap();
     assert_eq!(records.len(), 5);
     assert_eq!(records[0].tick_number, 1);
     assert_eq!(records[4].tick_number, 5);
@@ -482,7 +482,7 @@ fn test_run_n() {
 #[test]
 fn test_run_n_zero() {
     let mut rt = TickRuntime::new(TickConfig::default());
-    let records = rt.run_n(0);
+    let records = rt.run_n(0).unwrap();
     assert!(records.is_empty());
 }
 
@@ -784,7 +784,7 @@ fn test_runtime_with_all_builtin_handlers() {
         },
     );
 
-    let records = rt.run_n(10);
+    let records = rt.run_n(10).unwrap();
     assert_eq!(records.len(), 10);
 
     let stats = rt.stats();
