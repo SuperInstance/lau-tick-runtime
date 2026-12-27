@@ -59,7 +59,9 @@ impl Default for TickContext {
 
 // ── HandlerPriority ─────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum HandlerPriority {
     Background = 0,
     Low = 1,
@@ -72,13 +74,29 @@ pub enum HandlerPriority {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 pub enum TickAction {
-    SendMessage { to: String, payload: String },
-    UpdateRoom { room_id: String, field: String, value: f64 },
-    SpawnCircuit { circuit_id: String },
-    RecordProvenance { agent_id: String, decision: String },
+    SendMessage {
+        to: String,
+        payload: String,
+    },
+    UpdateRoom {
+        room_id: String,
+        field: String,
+        value: f64,
+    },
+    SpawnCircuit {
+        circuit_id: String,
+    },
+    RecordProvenance {
+        agent_id: String,
+        decision: String,
+    },
     VerifyConservation,
-    Escalate { reason: String },
-    Log { message: String },
+    Escalate {
+        reason: String,
+    },
+    Log {
+        message: String,
+    },
     NoOp,
 }
 
@@ -169,7 +187,9 @@ impl TickRuntime {
     }
 
     pub fn set_deadband(&mut self, room_id: &str, status: DeadbandStatus) {
-        self.context.deadband_statuses.insert(room_id.to_string(), status);
+        self.context
+            .deadband_statuses
+            .insert(room_id.to_string(), status);
     }
 
     pub fn is_running(&self) -> bool {
@@ -232,7 +252,9 @@ impl TickRuntime {
         // Sort by priority (descending — Critical first)
         let mut indices: Vec<usize> = (0..self.handlers.len()).collect();
         indices.sort_by(|a, b| {
-            self.handlers[*b].priority().cmp(&self.handlers[*a].priority())
+            self.handlers[*b]
+                .priority()
+                .cmp(&self.handlers[*a].priority())
         });
 
         let mut all_actions: Vec<TickAction> = Vec::new();
@@ -249,7 +271,8 @@ impl TickRuntime {
             let elapsed = Self::now_us().saturating_sub(start);
 
             total_energy += result.energy_used;
-            self.context.energy_remaining = (self.context.energy_remaining - result.energy_used).max(0.0);
+            self.context.energy_remaining =
+                (self.context.energy_remaining - result.energy_used).max(0.0);
             total_duration += elapsed;
             handlers_run += 1;
             all_actions.extend(result.action_taken);
@@ -285,7 +308,11 @@ impl TickRuntime {
             return TickStats::default();
         }
         let total_energy: f64 = self.history.iter().map(|r| r.total_energy_used).sum();
-        let total_duration: f64 = self.history.iter().map(|r| r.total_duration_us as f64).sum();
+        let total_duration: f64 = self
+            .history
+            .iter()
+            .map(|r| r.total_duration_us as f64)
+            .sum();
         let total_handlers: f64 = self.history.iter().map(|r| r.handlers_run as f64).sum();
         TickStats {
             total_ticks: total,
@@ -301,8 +328,12 @@ impl TickRuntime {
 pub struct ConservationVerifyHandler;
 
 impl TickHandler for ConservationVerifyHandler {
-    fn name(&self) -> &str { "conservation_verify" }
-    fn priority(&self) -> HandlerPriority { HandlerPriority::Critical }
+    fn name(&self) -> &str {
+        "conservation_verify"
+    }
+    fn priority(&self) -> HandlerPriority {
+        HandlerPriority::Critical
+    }
 
     fn handle(&mut self, ctx: &TickContext) -> TickResult {
         if ctx.energy_remaining < 0.0 {
@@ -328,8 +359,12 @@ impl TickHandler for ConservationVerifyHandler {
 pub struct DeadbandMonitorHandler;
 
 impl TickHandler for DeadbandMonitorHandler {
-    fn name(&self) -> &str { "deadband_monitor" }
-    fn priority(&self) -> HandlerPriority { HandlerPriority::High }
+    fn name(&self) -> &str {
+        "deadband_monitor"
+    }
+    fn priority(&self) -> HandlerPriority {
+        HandlerPriority::High
+    }
 
     fn handle(&mut self, ctx: &TickContext) -> TickResult {
         let mut actions = Vec::new();
@@ -377,8 +412,12 @@ impl ProvenanceRecorderHandler {
 }
 
 impl TickHandler for ProvenanceRecorderHandler {
-    fn name(&self) -> &str { "provenance_recorder" }
-    fn priority(&self) -> HandlerPriority { HandlerPriority::Normal }
+    fn name(&self) -> &str {
+        "provenance_recorder"
+    }
+    fn priority(&self) -> HandlerPriority {
+        HandlerPriority::Normal
+    }
 
     fn handle(&mut self, ctx: &TickContext) -> TickResult {
         if !self.enabled {
@@ -392,7 +431,10 @@ impl TickHandler for ProvenanceRecorderHandler {
         TickResult {
             action_taken: vec![TickAction::RecordProvenance {
                 agent_id: "tick-runtime".into(),
-                decision: format!("tick {} completed with {} rooms", ctx.tick_number, ctx.rooms_active),
+                decision: format!(
+                    "tick {} completed with {} rooms",
+                    ctx.tick_number, ctx.rooms_active
+                ),
             }],
             energy_used: 0.15,
             duration_us: 0,
